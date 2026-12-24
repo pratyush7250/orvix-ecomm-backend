@@ -2,22 +2,12 @@ import userModel from "../models/userModel.js";
 import jwt from "jsonwebtoken";
 import transporter from "../config/mail.js";
 import cloudinary from "../config/cloudinary.js";
-import axios from "axios";
-
+import sendSmsOtp from "../config/sms.js"
 // Helper to generate 7-day JWT token
 const createToken = (id) => {
     return jwt.sign({ id }, process.env.JWT_SECRET, { expiresIn: "7d" });
 };
 
-// Send OTP via 2Factor.in SMS API
-const sendSmsOtp = async (phone, otp) => {
-    const apiKey = process.env.SMS_GETWAY;
-    console.log("ths sms getway key is :", apiKey)
-    const formattedPhone = phone.startsWith("+91") ? phone : `+91${phone}`;
-    const url = `https://2factor.in/API/V1/${apiKey}/SMS/${formattedPhone}/${otp}/OTP1`;
-
-    await axios.get(url);
-};
 
 // 1. Send Login / Registration Phone OTP
 export const login = async (req, res) => {
@@ -29,7 +19,7 @@ export const login = async (req, res) => {
 
     try {
         const otp = String(Math.floor(100000 + Math.random() * 900000));
-        const otpExpireAt = Date.now() + 5 * 60 * 1000; // 15 Minutes expiry
+        const otpExpireAt = Date.now() + 5 * 60 * 1000; // 5 Minutes expiry
 
         let user = await userModel.findOne({ phone });
 
@@ -89,28 +79,8 @@ export const verifyPhoneOtp = async (req, res) => {
         user.name = "User"
 
         await user.save();
-
         const token = createToken(user._id);
-
-        // Send Welcome Email if Email is provided
-        if (user.email && isNewUser) {
-            const mailOptions = {
-                from: process.env.SENDER_EMAIL,
-                to: user.email,
-                subject: "Welcome to Orvix E-Commerce!",
-                html: `
-                    <div style="font-family: Arial, sans-serif; padding: 20px; color: #333;">
-                        <h2>Welcome to Orvix${user.name ? `, ${user.name}` : ''}! 🎉</h2>
-                        <p>Your account has been successfully verified and activated.</p>
-                        <p>Enjoy your seamless shopping experience with us.</p>
-                        <br/>
-                        <p>Best Regards,<br/><strong>The Orvix Team</strong></p>
-                    </div>
-                `
-            };
-            transporter.sendMail(mailOptions).catch(err => console.error("Error sending welcome email:", err));
-        }
-
+       
         return res.status(200).json({
             success: true,
             message: isNewUser ? "Account verified and registered successfully!" : "Login successful!",
@@ -125,11 +95,11 @@ export const verifyPhoneOtp = async (req, res) => {
 // 3. Auth Check Route
 export const isAuthenticated = async (req, res) => {
     try {
-        const user = await userModel.findById(req.userId).select("-verifyOtp -VerifyOtpExpireAt");
+        const user = await userModel.findById(req.userId);
         if (!user) {
             return res.status(404).json({ success: false, message: "User not found" });
         }
-        return res.status(200).json({ success: true, user });
+        return res.status(200).json({ success: true, message:"User is authenticated" });
     } catch (error) {
         console.error("Auth check error:", error);
         return res.status(500).json({ success: false, message: "Error verifying authentication status" });
@@ -139,7 +109,7 @@ export const isAuthenticated = async (req, res) => {
 // 4. Fetch Profile
 export const getProfile = async (req, res) => {
     try {
-        const user = await userModel.findById(req.userId)
+        const user = await userModel.findById(req.userId).select("profilePic name email phone")
         if (!user) {
             return res.status(404).json({ success: false, message: "User not found" });
         }
@@ -160,9 +130,6 @@ export const updateProfile = async (req, res) => {
             return res.status(404).json({ success: false, message: "User not found" });
         }
 
-        if (phone && String(phone).length !== 10) {
-            return res.status(400).json({ success: false, message: "Phone number must be 10 digits long" });
-        }
 
         if (name) user.name = name;
         if (email) user.email = email;
